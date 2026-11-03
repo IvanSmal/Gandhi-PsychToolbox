@@ -5,7 +5,7 @@
 % It deliberately covers the cases the editor cares about:
 %   Tfix     one position
 %   Tring    eight positions on a ring, the shape the Ring generator makes
-%   T1 / T2  two targets with ALIGNED rows, chosen together by pick_targ
+%   T1 / T2  two targets with ALIGNED rows, indexed together by the task
 %   Tcolor   two colour rows, so the per-property random pick is visible
 %   Tmoving  a speed and a list of directions
 %   Tmm      positions and window in MILLIMETRES, not degrees
@@ -14,9 +14,6 @@
 mh.addint('reward',0.4)
 mh.addint('iti',1)
 mh.addint('penalty',0)
-
-% picks the row shared by T1 and T2: one entry per aligned row
-mh.addint('pick_targ',1:4)
 
 mh.addint('Tfix_Reach',2)
 mh.addint('Tfix_Hold',[0.5:0.1:0.7])
@@ -41,8 +38,9 @@ mh.addtarg('Tring',...
     'shape','circle',...
     'degreestype','polar');
 
-% T1 and T2 rows line up: row k of one belongs with row k of the other, and
-% pick_targ chooses k. This is what the editor's Pair Targets tab builds.
+% T1 and T2 rows line up: row k of one belongs with row k of the other. gettarg
+% picks each target's row independently, so SampleTask chooses one index and
+% applies it to both. This is the shape the editor's Pair Targets tab builds.
 mh.addtarg('T1',...
     'position',[10 0;10 0;-10 0;-10 0],...
     'size',deg2pix([0.5 0.5],'size'),...

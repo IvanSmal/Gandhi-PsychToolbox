@@ -14,12 +14,13 @@ function fig = TargetEditor(host)
 %     (x(i) with y(i)) or as ALL COMBINATIONS.
 %
 %   - Aligned lists across targets. Two targets whose rows must line up (row 7
-%     of T1 goes with row 7 of T2) cannot use the per-target random pick: the
-%     picks are independent. The established way here is to enumerate every
-%     pair into equal-length lists and choose the row with an interval
-%     (mh.addint('pick_targ',1:12) in the color-pair parameter file). The Pair
-%     Targets tab writes those aligned lists, so the enumeration is not done by
-%     hand.
+%     of T1 goes with row 7 of T2) cannot rely on the per-target pick, because
+%     gettarg chooses each target's row independently. The task has to pick one
+%     row index and apply it to both, which is what the Delay and Memory tasks
+%     do: read the full lists from mh.targets, then set
+%     mh.trial.targets.<name>.position for each target from that same row. The
+%     Pair Targets tab writes the aligned lists, so that enumeration is not
+%     done by hand, and reports how many rows there are to index.
 %
 %   - Color, size, window, speed, direction and an image, for the selected
 %     target, each accepting one row or a list of rows.
@@ -150,8 +151,10 @@ pg = uigridlayout(pairTab, [7 2], 'ColumnWidth', {160, '1x'}, ...
     'RowHeight', [repmat({26}, 1, 4), {'1x'}, {26}]);
 pairNote = uilabel(pg, 'Text', ['Row k of this target must go with row k of another one. ' ...
     'Pick the other target, then expand both to every combination of their current rows. ' ...
-    'Both lists come out the same length, and the task chooses the row with an interval, ' ...
-    'the way pick_targ does.'], 'WordWrap', 'on');
+    'Both lists come out the same length. gettarg picks each target''s row ' ...
+    'independently, so the task itself chooses one index and applies it to both, ' ...
+    'setting mh.trial.targets.<name>.position for each from the same row.'], ...
+    'WordWrap', 'on');
 pairNote.Layout.Row = 1; pairNote.Layout.Column = [1 2];
 uilabel(pg, 'Text', 'pair with');
 pairDrop = uidropdown(pg, 'Tag', 'pairWith', 'Items', {''});
@@ -345,7 +348,7 @@ if nargout == 0, clear fig; end
         pairedRows  = alignedB;
         pairResult.Text = sprintf('%d rows each (%d x %d)', na * nb, na, nb);
         lines = {sprintf('%s and %s now have %d aligned rows.', current, other, na * nb), ...
-                 sprintf('Choose the row with an interval, e.g. mh.addint(''pick_targ'',1:%d).', na * nb), ...
+                 sprintf('The task picks one index in 1..%d and applies it to both.', na * nb), ...
                  '', 'row   this target        paired target'};
         for k = 1:min(na * nb, 24)
             lines{end+1} = sprintf('%3d   [%7.2f %7.2f]   [%7.2f %7.2f]', ...

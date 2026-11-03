@@ -5,6 +5,15 @@ function [mh]=SampleTask(mh)
 if ~mh.trialstarted
     mh.gettarg('Tfix');
     mh.gettarg('T1');
+    mh.gettarg('T2');
+    % T1 and T2 have aligned position lists, so one index must serve both.
+    % gettarg has already given each trial instance its own random row, so
+    % overwrite them from the same row of the declared lists.
+    t1pos = mh.targets.T1.position;
+    t2pos = mh.targets.T2.position;
+    idx = randi(size(t1pos, 1));
+    mh.trial.targets.T1.position = t1pos(idx, :);
+    mh.trial.targets.T2.position = t2pos(idx, :);
     mh.getint('Tfix_Reach');
     mh.getint('Tfix_Hold');
     mh.getint('T1_Reach');

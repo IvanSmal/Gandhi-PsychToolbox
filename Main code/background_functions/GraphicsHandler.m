@@ -187,7 +187,7 @@ L        = sceneLayout();
 % every 4th flip, 60 Hz: every 2nd); slower looks jerky. The scene is drawn
 % into it only on those flips. Drawing it on every flip and showing a third of
 % them, plus redrawing the grid's labels, made the display miss refreshes at
-% 120 Hz.
+% 120 Hz. The grid and its labels come from a cached texture (drawGrid).
 flipcount = 0;
 dispHz = Screen('NominalFrameRate', gr.window_main);
 if ~(dispHz > 0), dispHz = 1 / Screen('GetFlipInterval', gr.window_main); end
@@ -365,6 +365,10 @@ while 1
         if gr.trialstarted
             doMonitor = flipcount + 1 >= monN; % this flip also updates the monitor window
             mvDrawn = mvDrawn([]);             % filled by resolveArgs as movies are drawn
+            % The grid goes down FIRST so the trial's objects draw over it
+            % instead of being covered by it; drawMonitorExtras then puts the
+            % eye, the cursors and the diode on top.
+            if doMonitor, drawGrid(gr); end
             drawFrame(gr, frame, doMonitor);
             drawDisplayCursors(gr);   % over the targets, under the diode; trials only
             Screen('FillRect', gr.window_main, gr.diode_color, gr.diode_pos);
@@ -417,7 +421,7 @@ while 1
             writeline(graphicsport,'isGraphicsReady=1;','0.0.0.0',2020);
             gr = makegridlines(gr);
             try, seteye; catch, end
-            setgrid(gr, gr.window_monitor);
+            drawGrid(gr);                 % the cached texture the trial branch uses
             drawEyeText(gr);
             try, Screen('DrawDots', gr.window_monitor, gr.eye.geteye, 10 , [255,255,255]); catch, end
             drawcursors(gr);
@@ -535,8 +539,8 @@ end
     function seteye
         try
             gr.eye=eyeinfo;
-            % The monitor grid (degrees + mm) is rebuilt every frame by
-            % makegridlines, so there is nothing else to do here.
+            % The monitor grid (degrees + mm) comes from drawGrid's cached
+            % texture, rebuilt only when it changes, so nothing to do here.
         catch e
             disp(e.message)
         end
@@ -1072,9 +1076,11 @@ end
     end
 
 
-%% monitor-only furniture: grid and eye position
+%% monitor-only furniture, drawn over the scene: eye, cursors, diode
     function drawMonitorExtras(gr)
-        drawGrid(gr);
+        % What belongs ON TOP of the scene. The grid is deliberately not here:
+        % it is stamped before the scene is drawn, so the trial's objects sit
+        % over the grid.
         drawEyeText(gr);
         try, Screen('DrawDots', gr.window_monitor, gr.eye.geteye, 10 , [255,255,255]); catch, end
         drawcursors(gr);
@@ -1191,41 +1197,52 @@ end
         gr.gridlinesmatrix_mm = [mmx mmfullx; mmfully mmy];
     end
 %%set grid
-    function gr=setgrid(gr, win)
-        % the grid and its labels, onto win (the monitor window, or the grid's
-        % texture: drawGrid)
+    function ok = setgrid(gr, win)
+        % the grid and its labels, onto win (the grid's texture: drawGrid).
+        % ok is false when a label failed, so drawGrid does not keep a grid that
+        % is missing labels: one catch around the whole loop used to drop every
+        % remaining label for that build, with nothing logged.
+        ok = true;
         Screen('TextSize', win, gr.fontsize);
         gm = gr.gridmode; if isempty(gm), gm='degrees'; end
         if any(strcmpi(gm,{'degrees','both'}))
-            try
-                for i=1:length(gr.toconvert(:,1))
-                    Screen('DrawText', win, num2str(gr.toconvert(i,1)), gr.pixelsforlines(i,1),...
-                        gr.pixelsforlines(ceil(length(gr.toconvert(:,1))/2),2), [.5,.5,.5]);
-                    Screen('DrawText', win, num2str(gr.toconvert(i,2)),...
-                        gr.pixelsforlines(ceil(length(gr.toconvert(:,1))/2),1), gr.pixelsforlines(i,2),  [.5,.5,.5]);
+            mid = ceil(length(gr.toconvert(:,1))/2);
+            for i=1:length(gr.toconvert(:,1))
+                try
+                    Screen('DrawText', win, num2str(gr.toconvert(i,1)), ...
+                        gr.pixelsforlines(i,1), gr.pixelsforlines(mid,2), [.5,.5,.5]);
+                    Screen('DrawText', win, num2str(gr.toconvert(i,2)), ...
+                        gr.pixelsforlines(mid,1), gr.pixelsforlines(i,2), [.5,.5,.5]);
+                catch lblErr
+                    ok = false;
+                    grlogThrottled('grid label %d (degrees) failed: %s', i, lblErr.message);
                 end
-            catch
             end
             Screen('DrawLines',win,gr.gridlinesmatrix,1,[.3 .3 .3]);
             Screen('FrameOval',win,[0.2 0.2 0.2]',gr.center_circle,3);
         end
         if any(strcmpi(gm,{'mm','both'}))
-            try
-                for i=1:length(gr.mmvals)
-                    Screen('DrawText', win, num2str(gr.mmvals(i)), gr.mmpixels(i,1),...
-                        gr.mmpixels(ceil(length(gr.mmvals)/2),2), [.4,.4,.7]);
-                    Screen('DrawText', win, num2str(gr.mmvals(i)),...
-                        gr.mmpixels(ceil(length(gr.mmvals)/2),1), gr.mmpixels(i,2), [.4,.4,.7]);
+            midmm = ceil(length(gr.mmvals)/2);
+            for i=1:length(gr.mmvals)
+                try
+                    Screen('DrawText', win, num2str(gr.mmvals(i)), ...
+                        gr.mmpixels(i,1), gr.mmpixels(midmm,2), [.4,.4,.7]);
+                    Screen('DrawText', win, num2str(gr.mmvals(i)), ...
+                        gr.mmpixels(midmm,1), gr.mmpixels(i,2), [.4,.4,.7]);
+                catch lblErr
+                    ok = false;
+                    grlogThrottled('grid label %d (mm) failed: %s', i, lblErr.message);
                 end
-            catch
             end
             Screen('DrawLines',win,gr.gridlinesmatrix_mm,1,[.25 .25 .5]);
         end
     end
 
 %% the monitor's grid: drawn once into a transparent texture and stamped on
-%% each monitor update. ~40 DrawText calls every update were the costliest part
-%% of the monitor work. Redrawn when the grid mode, font or lines change.
+%% each monitor update, during a trial and between trials alike, UNDER the
+%% scene. ~40 DrawText calls every update were the costliest part of the
+%% monitor work, and re-rendering that text on every idle flip made the labels
+%% flicker. Rebuilt only when the grid mode, font or lines change.
     function drawGrid(gr)
         mmKey = [];
         if isprop(gr, 'gridlinesmatrix_mm') || isfield(gr, 'gridlinesmatrix_mm'), mmKey = gr.gridlinesmatrix_mm; end
@@ -1233,8 +1250,11 @@ end
         if gridTex == 0 || ~isequal(key, gridKey)
             if gridTex > 0, try, Screen('Close', gridTex); catch, end, end
             gridTex = Screen('OpenOffscreenWindow', gr.window_monitor, [0 0 0 0]);
-            setgrid(gr, gridTex);
-            gridKey = key;
+            if setgrid(gr, gridTex)
+                gridKey = key;
+            else
+                gridKey = {};    % build it again next update rather than keep a grid missing labels
+            end
         end
         [oldSrc, oldDst] = Screen('BlendFunction', gr.window_monitor, 'GL_SRC_ALPHA', 'GL_ONE_MINUS_SRC_ALPHA');
         Screen('DrawTexture', gr.window_monitor, gridTex);

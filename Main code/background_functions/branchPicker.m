@@ -19,8 +19,12 @@ function branchPicker(mainFig, isBusy)
 %   - Uncommitted changes to tracked files: set them aside (git stash, see
 %     "git stash list"), carry them over (only if the branch does not change
 %     those files), or cancel.
-%   - A branch that is only behind GitHub is brought up to date (fast-forward);
-%     one with commits that are not on GitHub is switched to as it is.
+%   - Two buttons. "Switch and restart" goes to the branch exactly as it is on
+%     this computer. "Pull and switch" fetches from GitHub first and brings the
+%     branch up to date (fast-forward only), then switches; it is offered for
+%     any branch GitHub also has. Neither rewrites local commits: a branch
+%     holding commits GitHub does not have cannot fast-forward, and the pull
+%     says so and leaves it as it was.
 %   - Only plain branch names (letters, digits, . _ / -) can be picked: the
 %     name ends up in a shell command.
 %
@@ -60,12 +64,14 @@ tbl = uitable(g, 'ColumnName', {'', 'Branch', 'Last change', 'Status', 'Descript
 try, tbl.ColumnWidth{5} = '1x'; catch, end           % fill, no sideways scrolling (R2021a+)
 try, tbl.SelectionType = 'row'; tbl.Multiselect = 'off'; catch, end
 tbl.CellSelectionCallback = @onSelect;
-bg = uigridlayout(g, [1 4], 'ColumnWidth', {150, '1x', 100, 150}, 'Padding', [0 0 0 0]);
+bg = uigridlayout(g, [1 5], 'ColumnWidth', {150, '1x', 100, 150, 150}, 'Padding', [0 0 0 0]);
 refreshBtn = uibutton(bg, 'Text', 'Refresh from GitHub', 'ButtonPushedFcn', @(~,~) refresh(true));
 uilabel(bg, 'Text', '');
 uibutton(bg, 'Text', 'Cancel', 'ButtonPushedFcn', @(~,~) delete(fig));
 switchBtn = uibutton(bg, 'Text', 'Switch and restart', 'Enable', 'off', ...
-    'FontWeight', 'bold', 'ButtonPushedFcn', @(~,~) doSwitch());
+    'ButtonPushedFcn', @(~,~) doSwitch(false));
+pullBtn = uibutton(bg, 'Text', 'Pull and switch', 'Enable', 'off', ...
+    'FontWeight', 'bold', 'ButtonPushedFcn', @(~,~) doSwitch(true));
 
 refresh(false);          % what this computer already knows, at once
 drawnow;
@@ -93,9 +99,9 @@ refresh(true);           % then ask GitHub
         end
         [branches, current, sha] = listBranches(repo);
         if isempty(current)
-            curLbl.Text = sprintf('Not on a branch (detached at %s). Pick one, then Switch and restart.', sha);
+            curLbl.Text = sprintf('Not on a branch (detached at %s). Pick one, then switch, with or without pulling.', sha);
         else
-            curLbl.Text = sprintf('On %s at %s. Pick a branch, then Switch and restart.', current, sha);
+            curLbl.Text = sprintf('On %s at %s. Pick a branch, then switch, with or without pulling.', current, sha);
         end
         n = numel(branches);
         data = cell(n, 5);
@@ -115,6 +121,7 @@ refresh(true);           % then ask GitHub
         sel = [];
         try, tbl.Selection = []; catch, end
         switchBtn.Enable = 'off';
+        pullBtn.Enable = 'off';
     end
 
     function onSelect(~, e)
@@ -122,14 +129,12 @@ refresh(true);           % then ask GitHub
         if ~isempty(e.Indices) && e.Indices(1, 1) <= numel(branches)
             sel = e.Indices(1, 1);
         end
-        if ~isempty(sel) && ~branches(sel).isCurrent && branches(sel).valid
-            switchBtn.Enable = 'on';
-        else
-            switchBtn.Enable = 'off';
-        end
+        can = ~isempty(sel) && ~branches(sel).isCurrent && branches(sel).valid;
+        switchBtn.Enable = onOff(can);
+        pullBtn.Enable = onOff(can && branches(sel).hasOrigin);
     end
 
-    function doSwitch()
+    function doSwitch(wantPull)
         if isempty(sel), return, end
         b = branches(sel);
         if isBusy()
@@ -139,7 +144,9 @@ refresh(true);           % then ask GitHub
 
         % files the branch has that this commit does not, already here as
         % untracked or ignored files (rig settings and the like)
-        [~, out] = runGit(repo, ['-c core.quotepath=off diff --name-only --no-renames --diff-filter=A HEAD ' b.target]);
+        tgt = b.target;
+        if wantPull && b.hasOrigin, tgt = ['refs/remotes/origin/' b.name]; end
+        [~, out] = runGit(repo, ['-c core.quotepath=off diff --name-only --no-renames --diff-filter=A HEAD ' tgt]);
         added = splitOut(out);
         clash = added(cellfun(@(f) isfile(fullfile(repo, f)), added));
         if ~isempty(clash)
@@ -163,7 +170,7 @@ refresh(true);           % then ask GitHub
                 case 'Set aside and switch'
                     stash = true;
                 case 'Carry them over'
-                    [~, out] = runGit(repo, ['-c core.quotepath=off diff --name-only --no-renames HEAD ' b.target]);
+                    [~, out] = runGit(repo, ['-c core.quotepath=off diff --name-only --no-renames HEAD ' tgt]);
                     both = intersect(changed, splitOut(out));
                     if ~isempty(both)
                         uialert(fig, sprintf(['%s has different versions of these changed files, ' ...
@@ -177,23 +184,30 @@ refresh(true);           % then ask GitHub
         end
 
         extra = '';
-        if b.ff
-            extra = sprintf('\n\nIt is first brought up to date with GitHub: %s.', commits(b.behind, 'new'));
-        elseif ~b.isLocal
+        if ~b.isLocal
             extra = sprintf('\n\nIt is copied from GitHub.');
+        elseif wantPull && b.behind > 0
+            extra = sprintf('\n\nIt is first brought up to date with GitHub: %s.', commits(b.behind, 'new'));
+        elseif wantPull
+            extra = sprintf('\n\nGitHub is checked first, in case it has anything newer.');
+        elseif b.behind > 0
+            extra = sprintf(['\n\nIt starts as it is on this computer, %s behind GitHub. ' ...
+                'Use Pull and switch to bring it up to date.'], commits(b.behind));
         end
         if stash
             extra = [extra sprintf('\n\nYour uncommitted changes are set aside first (git stash).')];
         end
+        act = 'Switch and restart';
+        if wantPull, act = 'Pull and switch'; end
         choice = uiconfirm(fig, sprintf(['MHost2 will close (as when you close it), switch to %s, ' ...
             'and start again on it in a new terminal. GraphicsHandler restarts with it.%s'], b.name, extra), ...
-            'Switch Branch', 'Options', {'Switch and restart', 'Cancel'}, 'DefaultOption', 1, 'CancelOption', 2);
-        if ~strcmp(choice, 'Switch and restart'), return, end
+            'Switch Branch', 'Options', {act, 'Cancel'}, 'DefaultOption', 1, 'CancelOption', 2);
+        if ~strcmp(choice, act), return, end
 
         % a terminal waits for this MATLAB to exit, switches, starts MHost2
         from = current;
         if isempty(from) || ~validName(from), from = 'the previous commit'; end
-        script = writeScript(repo, mainCode, b, stash, from, feature('getpid'));
+        script = writeScript(repo, mainCode, b, stash, from, feature('getpid'), wantPull);
         [s, msg] = system(['unset LD_LIBRARY_PATH; gnome-terminal --title=MHost2 -- sh ' shq(script) ' 2>&1']);
         if s ~= 0
             try, delete(script); catch, end
@@ -231,7 +245,7 @@ if ~okCur, current = ''; end
 sha = strtrim(sha);
 
 b = struct('name', {}, 'date', {}, 'subject', {}, 'status', {}, 'target', {}, ...
-    'isLocal', {}, 'ff', {}, 'behind', {}, 'isCurrent', {}, 'valid', {});
+    'isLocal', {}, 'behind', {}, 'hasOrigin', {}, 'isCurrent', {}, 'valid', {});
 for k = 1:numel(loc)
     r = loc(k);
     e = branchRow(r, true);
@@ -239,6 +253,7 @@ for k = 1:numel(loc)
     if isempty(j)
         e.status = 'only on this computer';
     elseif e.valid
+        e.hasOrigin = true;
         [~, out] = runGit(repo, ['rev-list --left-right --count refs/heads/' r.name '...refs/remotes/origin/' r.name]);
         n = sscanf(out, '%d');
         if numel(n) == 2
@@ -246,15 +261,11 @@ for k = 1:numel(loc)
             if ahead == 0 && e.behind == 0
                 e.status = 'same as GitHub';
             elseif ahead == 0
-                e.status = sprintf('%d behind GitHub: will update', e.behind);
-                e.ff = true;
-                e.target = ['refs/remotes/origin/' r.name];
-                e.date = gh(j).date;
-                e.subject = gh(j).subject;
+                e.status = sprintf('%d behind GitHub: Pull and switch updates it', e.behind);
             elseif e.behind == 0
                 e.status = [commits(ahead) ' not on GitHub'];
             else
-                e.status = sprintf('%d not on GitHub, %d behind', ahead, e.behind);
+                e.status = sprintf('%d not on GitHub, %d behind: cannot fast-forward', ahead, e.behind);
             end
         end
     end
@@ -279,7 +290,7 @@ end
 
 function e = branchRow(r, isLocal)
 e = struct('name', r.name, 'date', r.date, 'subject', r.subject, 'status', '', ...
-    'target', '', 'isLocal', isLocal, 'ff', false, 'behind', 0, ...
+    'target', '', 'isLocal', isLocal, 'behind', 0, 'hasOrigin', ~isLocal, ...
     'isCurrent', false, 'valid', validName(r.name));
 if isLocal
     e.target = ['refs/heads/' r.name];
@@ -288,7 +299,7 @@ else
 end
 end
 
-function f = writeScript(repo, mainCode, b, stash, from, pid)
+function f = writeScript(repo, mainCode, b, stash, from, pid, doPull)
 % The sh script the terminal runs: wait for MHost2's MATLAB to exit, switch,
 % start MHost2 again. Everything it needs is in it: after the switch the
 % repo may hold another branch's files.
@@ -322,10 +333,14 @@ if stash
         char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm')));
     L{end+1} = ['if git stash push -m ' shq(msg) '; then stashed=1; else ok=0; fi'];
 end
+if doPull
+    L{end+1} = ['[ $ok = 1 ] && { git fetch --quiet origin ' b.name ...
+        ' || echo "Could not reach GitHub; using what this computer already had."; }'];
+end
 L{end+1} = ['[ $ok = 1 ] && { ' sw ' || ok=0; }'];
-if b.ff
+if doPull && b.isLocal
     L{end+1} = ['[ $ok = 1 ] && { git merge --ff-only --no-overwrite-ignore origin/' b.name ...
-        ' || echo "Could not update ' b.name ' from GitHub; it starts as it was."; }'];
+        ' || echo "Could not update ' b.name ' from GitHub (it has commits GitHub does not); it starts as it was."; }'];
 end
 L = [L; {
     'echo'
@@ -354,6 +369,10 @@ if nargin < 3, timeoutSec = 15; end
 [s, out] = system(sprintf('unset LD_LIBRARY_PATH; GIT_TERMINAL_PROMPT=0 timeout %d git --no-pager -C %s %s 2>&1', ...
     timeoutSec, shq(repo), args));
 ok = s == 0;
+end
+
+function s = onOff(tf)
+if tf, s = 'on'; else, s = 'off'; end
 end
 
 function tf = validName(n)

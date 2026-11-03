@@ -17,11 +17,11 @@ function fig = TargetEditor(host)
 %     of T1 goes with row 7 of T2) cannot use the per-target random pick: the
 %     picks are independent. The established way here is to enumerate every
 %     pair into equal-length lists and choose the row with an interval
-%     (mh.addint('pick_targ',1:12) in the colour-pair parameter file). The Pair
+%     (mh.addint('pick_targ',1:12) in the color-pair parameter file). The Pair
 %     Targets tab writes those aligned lists, so the enumeration is not done by
 %     hand.
 %
-%   - Colour, size, window, speed, direction and an image, for the selected
+%   - Color, size, window, speed, direction and an image, for the selected
 %     target, each accepting one row or a list of rows.
 %
 %   Apply changes the loaded session, so the next trial uses them. Save writes
@@ -36,6 +36,7 @@ function fig = TargetEditor(host)
 %   gettarg's random choice per property, and it is left alone.
 
 mh = resolveMh(host);
+hostApp = resolveHostApp(host);    % MHost2 itself, when that is what opened us
 paramPath = resolveParamPath(host);
 
 % ---- state shared with the nested callbacks -------------------------------
@@ -43,6 +44,9 @@ names    = {};          % target names, as listed
 current  = '';          % selected target
 pairedOther = '';       % set by the Pair Targets tab: the other target...
 pairedRows  = [];       % ...and the aligned list to write into it
+loadedSize    = [];     % the selected target's stored size, in pixels
+loadedSizeUnits = [0 0];% and what that showed as, so an untouched field is left alone
+loadedDegType = '';     % its degreestype when loaded
 fig = uifigure('Name', 'Target Editor', 'Position', [100 100 1040 620]);
 root = uigridlayout(fig, [2 2], 'RowHeight', {'1x', 34}, ...
     'ColumnWidth', {230, '1x'}, 'RowSpacing', 6);
@@ -51,7 +55,7 @@ root = uigridlayout(fig, [2 2], 'RowHeight', {'1x', 34}, ...
 leftPanel = uipanel(root, 'Title', 'Targets');
 leftPanel.Layout.Row = 1; leftPanel.Layout.Column = 1;
 leftGrid = uigridlayout(leftPanel, [2 1], 'RowHeight', {'1x', 60});
-targetList = uilistbox(leftGrid, 'Items', {}, 'ValueChangedFcn', @(~,~) onSelect());
+targetList = uilistbox(leftGrid, 'Tag', 'targets', 'Items', {}, 'ValueChangedFcn', @(~,~) onSelect());
 listBtns = uigridlayout(leftGrid, [2 2], 'Padding', [0 0 0 0], 'RowSpacing', 4);
 uibutton(listBtns, 'Text', 'New', 'ButtonPushedFcn', @(~,~) onNew());
 uibutton(listBtns, 'Text', 'Duplicate', 'ButtonPushedFcn', @(~,~) onDuplicate());
@@ -65,12 +69,14 @@ tabs.Layout.Row = 1; tabs.Layout.Column = 2;
 % Positions ---------------------------------------------------------------
 posTab  = uitab(tabs, 'Title', 'Positions');
 posGrid = uigridlayout(posTab, [2 2], 'ColumnWidth', {'1x', 320}, 'RowHeight', {26, '1x'});
-degTypeDrop = uidropdown(posGrid, 'Items', {'cartesian', 'polar'}, ...
-    'Tooltip', 'cartesian rows are [x y]; polar rows are [theta rho]');
+degTypeDrop = uidropdown(posGrid, 'Tag', 'degreestype', 'Items', {'cartesian', 'polar', 'mm'}, ...
+    'Tooltip', ['cartesian rows are [x y] degrees; polar rows are [theta rho]; ' ...
+                'mm rows are millimetres on the screen'], ...
+    'ValueChangedFcn', @(~,~) updateUnitLabels());
 degTypeDrop.Layout.Row = 1; degTypeDrop.Layout.Column = 1;
 genNote = uilabel(posGrid, 'Text', 'rows: 0', 'HorizontalAlignment', 'right');
 genNote.Layout.Row = 1; genNote.Layout.Column = 2;
-posTable = uitable(posGrid, 'ColumnName', {'x / theta', 'y / rho'}, ...
+posTable = uitable(posGrid, 'Tag', 'positions', 'ColumnName', {'x / theta', 'y / rho'}, ...
     'ColumnEditable', [true true], 'Data', zeros(0, 2));
 posTable.Layout.Row = 2; posTable.Layout.Column = 1;
 posTable.CellEditCallback = @(~,~) updateRowCount();
@@ -79,19 +85,19 @@ genPanel = uipanel(posGrid, 'Title', 'Generate a position list');
 genPanel.Layout.Row = 2; genPanel.Layout.Column = 2;
 gg = uigridlayout(genPanel, [14 2], 'ColumnWidth', {110, '1x'}, 'RowHeight', repmat({26}, 1, 14));
 uilabel(gg, 'Text', 'Ring: count');
-ringCount = uieditfield(gg, 'numeric', 'Value', 8, 'Limits', [1 Inf], 'RoundFractionalValues', 'on');
+ringCount = uieditfield(gg, 'numeric', 'Tag', 'ringCount', 'Value', 8, 'Limits', [1 Inf], 'RoundFractionalValues', 'on');
 uilabel(gg, 'Text', 'Ring: radii');
-ringRadii = uieditfield(gg, 'text', 'Value', '10', 'Tooltip', 'one or more, e.g. 10 20');
+ringRadii = uieditfield(gg, 'text', 'Tag', 'ringRadii', 'Value', '10', 'Tooltip', 'one or more, e.g. 10 20');
 uilabel(gg, 'Text', 'Ring: start deg');
-ringStart = uieditfield(gg, 'numeric', 'Value', 0);
+ringStart = uieditfield(gg, 'numeric', 'Tag', 'ringStart', 'Value', 0);
 ringBtn = uibutton(gg, 'Text', 'Make ring', 'ButtonPushedFcn', @(~,~) onRing());
 ringBtn.Layout.Column = [1 2];
 uilabel(gg, 'Text', 'x values');
-xList = uieditfield(gg, 'text', 'Value', '-10 0 10');
+xList = uieditfield(gg, 'text', 'Tag', 'xList', 'Value', '-10 0 10');
 uilabel(gg, 'Text', 'y values');
-yList = uieditfield(gg, 'text', 'Value', '-10 0 10');
+yList = uieditfield(gg, 'text', 'Tag', 'yList', 'Value', '-10 0 10');
 uilabel(gg, 'Text', 'combine');
-combineDrop = uidropdown(gg, 'Items', {'all combinations', 'paired by row'});
+combineDrop = uidropdown(gg, 'Tag', 'combine', 'Items', {'all combinations', 'paired by row'});
 listBtn = uibutton(gg, 'Text', 'Make from lists', 'ButtonPushedFcn', @(~,~) onLists());
 listBtn.Layout.Column = [1 2];
 addCentreBtn = uibutton(gg, 'Text', 'Add [0 0] row', 'ButtonPushedFcn', @(~,~) onAddCentre());
@@ -106,34 +112,34 @@ shuffleNote.Layout.Column = [1 2];
 appTab  = uitab(tabs, 'Title', 'Appearance');
 ap = uigridlayout(appTab, [8 4], 'ColumnWidth', {110, '1x', 110, '1x'}, ...
     'RowHeight', [repmat({26}, 1, 4), {'1x'}, repmat({26}, 1, 3)]);
-uilabel(ap, 'Text', 'size W (deg)');
-sizeW = uieditfield(ap, 'numeric', 'Value', 0.5, 'Limits', [0 Inf]);
-uilabel(ap, 'Text', 'size H (deg)');
-sizeH = uieditfield(ap, 'numeric', 'Value', 0.5, 'Limits', [0 Inf]);
-uilabel(ap, 'Text', 'window (deg)');
-windowField = uieditfield(ap, 'text', 'Value', '6', 'Tooltip', 'one value, or a list for a random choice');
+sizeWLbl = uilabel(ap, 'Text', 'size W (deg)');
+sizeW = uieditfield(ap, 'numeric', 'Tag', 'sizeW', 'Value', 0.5, 'Limits', [0 Inf]);
+sizeHLbl = uilabel(ap, 'Text', 'size H (deg)');
+sizeH = uieditfield(ap, 'numeric', 'Tag', 'sizeH', 'Value', 0.5, 'Limits', [0 Inf]);
+windowLbl = uilabel(ap, 'Text', 'window (deg)');
+windowField = uieditfield(ap, 'text', 'Tag', 'window', 'Value', '6', 'Tooltip', 'one value, or a list for a random choice');
 uilabel(ap, 'Text', 'shape');
-shapeDrop = uidropdown(ap, 'Items', {'circle', 'square'}, 'Editable', 'on', ...
+shapeDrop = uidropdown(ap, 'Tag', 'shape', 'Items', {'circle', 'square'}, 'Editable', 'on', ...
     'Tooltip', 'only selects the bounding-rect branch in target.getpos; the task''s own Screen call draws the shape');
 uilabel(ap, 'Text', 'image file');
-imageField = uieditfield(ap, 'text', 'Value', '');
+imageField = uieditfield(ap, 'text', 'Tag', 'image', 'Value', '');
 imageField.Layout.Column = [2 3];
 uibutton(ap, 'Text', 'Browse...', 'ButtonPushedFcn', @(~,~) onBrowseImage());
-uilabel(ap, 'Text', 'colour rows');
-colourTable = uitable(ap, 'ColumnName', {'R', 'G', 'B'}, 'ColumnEditable', [true true true], ...
+uilabel(ap, 'Text', 'color rows');
+colorTable = uitable(ap, 'Tag', 'colors', 'ColumnName', {'R', 'G', 'B'}, 'ColumnEditable', [true true true], ...
     'Data', zeros(0, 3));
-colourTable.Layout.Row = 5; colourTable.Layout.Column = [2 4];
-uibutton(ap, 'Text', 'Add colour row', 'ButtonPushedFcn', @(~,~) onAddColour());
-uibutton(ap, 'Text', 'Pick colour...', 'ButtonPushedFcn', @(~,~) onPickColour());
-uibutton(ap, 'Text', 'Clear to one row', 'ButtonPushedFcn', @(~,~) onOneColour());
+colorTable.Layout.Row = 5; colorTable.Layout.Column = [2 4];
+uibutton(ap, 'Text', 'Add color row', 'ButtonPushedFcn', @(~,~) onAddColor());
+uibutton(ap, 'Text', 'Pick color...', 'ButtonPushedFcn', @(~,~) onPickColor());
+uibutton(ap, 'Text', 'Clear to one row', 'ButtonPushedFcn', @(~,~) onOneColor());
 
 % Motion ------------------------------------------------------------------
 motTab = uitab(tabs, 'Title', 'Motion');
 mg = uigridlayout(motTab, [4 2], 'ColumnWidth', {140, '1x'}, 'RowHeight', repmat({26}, 1, 4));
 uilabel(mg, 'Text', 'speed (deg/s)');
-speedField = uieditfield(mg, 'text', 'Value', '0');
+speedField = uieditfield(mg, 'text', 'Tag', 'speed', 'Value', '0');
 uilabel(mg, 'Text', 'direction (deg)');
-dirField = uieditfield(mg, 'text', 'Value', '90');
+dirField = uieditfield(mg, 'text', 'Tag', 'direction', 'Value', '90');
 motNote = uilabel(mg, 'Text', ['A non-zero speed makes getpos move the target from its ' ...
     'position along direction. Lists give a random choice per trial.'], 'WordWrap', 'on');
 motNote.Layout.Row = 3; motNote.Layout.Column = [1 2];
@@ -148,7 +154,7 @@ pairNote = uilabel(pg, 'Text', ['Row k of this target must go with row k of anot
     'the way pick_targ does.'], 'WordWrap', 'on');
 pairNote.Layout.Row = 1; pairNote.Layout.Column = [1 2];
 uilabel(pg, 'Text', 'pair with');
-pairDrop = uidropdown(pg, 'Items', {''});
+pairDrop = uidropdown(pg, 'Tag', 'pairWith', 'Items', {''});
 uilabel(pg, 'Text', 'result');
 pairResult = uilabel(pg, 'Text', '(nothing built yet)');
 pairBtn = uibutton(pg, 'Text', 'Build aligned lists', 'ButtonPushedFcn', @(~,~) onPair());
@@ -159,7 +165,7 @@ pairPreview.Layout.Row = 5; pairPreview.Layout.Column = [1 2];
 % ---- bottom bar ----------------------------------------------------------
 bar = uigridlayout(root, [1 5], 'ColumnWidth', {'1x', 150, 190, 110, 90}, 'Padding', [0 0 0 0]);
 bar.Layout.Row = 2; bar.Layout.Column = [1 2];
-statusLbl = uilabel(bar, 'Text', '');
+statusLbl = uilabel(bar, 'Tag', 'status', 'Text', '');
 uibutton(bar, 'Text', 'Apply to session', 'ButtonPushedFcn', @(~,~) onApply());
 uibutton(bar, 'Text', 'Save to parameter file', 'ButtonPushedFcn', @(~,~) onSave());
 uibutton(bar, 'Text', 'Open file...', 'ButtonPushedFcn', @(~,~) onPickParamFile());
@@ -190,9 +196,11 @@ if nargout == 0, clear fig; end
         t = mh.targets.(current);
         degTypeDrop.Value = normaliseDegType(t.degreestype);
         posTable.Data = numericRows(t.position, 2);
-        colourTable.Data = numericRows(t.color, 3);
-        [w, h] = sizeInDegrees(t.size);
+        colorTable.Data = numericRows(t.color, 3);
+        updateUnitLabels();
+        [w, h] = sizeInUnits(t.size, degTypeDrop.Value);
         sizeW.Value = w; sizeH.Value = h;
+        loadedSize = t.size; loadedSizeUnits = [w h]; loadedDegType = degTypeDrop.Value;
         windowField.Value = listToText(t.window);
         speedField.Value = listToText(t.speed);
         dirField.Value = listToText(t.direction);
@@ -200,6 +208,25 @@ if nargout == 0, clear fig; end
         if ischar(t.image) || isstring(t.image), imageField.Value = char(t.image); else, imageField.Value = ''; end
         updateRowCount();
         say(sprintf('%s loaded.', current));
+    end
+
+    function updateUnitLabels()
+        % mm targets are millimetres on the screen, not degrees of visual
+        % angle: checkeye measures their window with 'mmsize' and applies no
+        % eccentricity gain, so saying "deg" here would be wrong.
+        if strcmpi(degTypeDrop.Value, 'mm')
+            posTable.ColumnName = {'x (mm)', 'y (mm)'};
+            sizeWLbl.Text = 'size W (mm)'; sizeHLbl.Text = 'size H (mm)';
+            windowLbl.Text = 'window (mm)';
+        elseif strcmpi(degTypeDrop.Value, 'polar')
+            posTable.ColumnName = {'theta (deg)', 'rho (deg)'};
+            sizeWLbl.Text = 'size W (deg)'; sizeHLbl.Text = 'size H (deg)';
+            windowLbl.Text = 'window (deg)';
+        else
+            posTable.ColumnName = {'x (deg)', 'y (deg)'};
+            sizeWLbl.Text = 'size W (deg)'; sizeHLbl.Text = 'size H (deg)';
+            windowLbl.Text = 'window (deg)';
+        end
     end
 
     function updateRowCount()
@@ -218,7 +245,7 @@ if nargout == 0, clear fig; end
         angles = ringStart.Value + (0:n-1)' * (360 / n);
         rows = zeros(0, 2);
         for k = 1:numel(radii)
-            if strcmp(degTypeDrop.Value, 'polar')
+            if strcmpi(degTypeDrop.Value, 'polar')
                 rows = [rows; angles, repmat(radii(k), n, 1)]; %#ok<AGROW>
             else
                 rows = [rows; radii(k) * cosd(angles), radii(k) * sind(angles)]; %#ok<AGROW>
@@ -266,26 +293,26 @@ if nargout == 0, clear fig; end
 % =========================================================================
 % appearance helpers
 % =========================================================================
-    function onAddColour()
-        colourTable.Data = [numericRows(colourTable.Data, 3); [1 1 1]];
+    function onAddColor()
+        colorTable.Data = [numericRows(colorTable.Data, 3); [1 1 1]];
     end
 
-    function onOneColour()
-        rows = numericRows(colourTable.Data, 3);
+    function onOneColor()
+        rows = numericRows(colorTable.Data, 3);
         if isempty(rows), rows = [1 1 1]; end
-        colourTable.Data = rows(1, :);
+        colorTable.Data = rows(1, :);
     end
 
-    function onPickColour()
+    function onPickColor()
         try
-            rows = numericRows(colourTable.Data, 3);
+            rows = numericRows(colorTable.Data, 3);
             seed = [1 1 1]; if ~isempty(rows), seed = min(max(rows(1, :), 0), 1); end
-            picked = uisetcolor(seed, 'Target colour');
+            picked = uisetcolor(seed, 'Target color');
             if isequal(picked, 0) || isempty(picked), return, end
-            if isempty(rows), colourTable.Data = picked;
-            else, rows(1, :) = picked; colourTable.Data = rows; end
+            if isempty(rows), colorTable.Data = picked;
+            else, rows(1, :) = picked; colorTable.Data = rows; end
         catch pickErr
-            say(['No colour picker here: type the numbers instead (' pickErr.message ').']);
+            say(['No color picker here: type the numbers instead (' pickErr.message ').']);
         end
     end
 
@@ -339,8 +366,18 @@ if nargout == 0, clear fig; end
             t = mh.targets.(current);
             t.position    = numericRows(posTable.Data, 2);
             t.degreestype = degTypeDrop.Value;
-            t.color       = numericRows(colourTable.Data, 3);
-            t.size        = deg2pix([sizeW.Value sizeH.Value], 'size');
+            t.color       = numericRows(colorTable.Data, 3);
+            % Size is the one property that converts, and deg2pix floors to
+            % whole pixels: a 5 mm size stores as 7 px and reads back as
+            % 4.41 mm, so converting an untouched field would shrink the target
+            % a little on every Apply. Only convert when the number actually
+            % changed, or when the units it is written in changed.
+            if isequal([sizeW.Value sizeH.Value], loadedSizeUnits) ...
+                    && strcmp(degTypeDrop.Value, loadedDegType) && ~isempty(loadedSize)
+                t.size = loadedSize;
+            else
+                t.size = deg2pix([sizeW.Value sizeH.Value], sizeMode(degTypeDrop.Value));
+            end
             t.window      = parseList(windowField.Value);
             t.speed       = parseList(speedField.Value);
             t.direction   = parseList(dirField.Value);
@@ -353,8 +390,20 @@ if nargout == 0, clear fig; end
                 pt.position = pairedRows;
                 mh.targets.(pairedOther) = pt;
                 extra = sprintf(' and its paired list for %s', pairedOther);
+                syncLiveTable(pairedOther);
             end
-            say(sprintf('Applied %s%s to the loaded session. Not saved to the file yet.', current, extra));
+            loadedSize = t.size; loadedDegType = degTypeDrop.Value;
+            [lw, lh] = sizeInUnits(t.size, degTypeDrop.Value);
+            loadedSizeUnits = [lw lh];
+            sizeW.Value = lw; sizeH.Value = lh;
+            synced = syncLiveTable(current);
+            note = '';
+            if ~synced
+                note = [' Live Parameters was not reachable, so position, degrees type, ' ...
+                    'window, size, speed and direction may be overwritten at the next trial.'];
+            end
+            say(sprintf('Applied %s%s to the loaded session. Not saved to the file yet.%s', ...
+                current, extra, note));
         catch applyErr
             uialert(fig, applyErr.message, 'Could not apply');
         end
@@ -372,9 +421,17 @@ if nargout == 0, clear fig; end
         if isempty(paramPath) || ~isfile(paramPath)
             say('No parameter file known. Use "Open file..." to point at it.'); return
         end
-        onApply();
         toWrite = {current};
         if ~isempty(pairedOther), toWrite{end+1} = pairedOther; end
+        % Writing a parameter file a session depends on is not something to do
+        % by a stray click, so name the file and default to Cancel.
+        choice = uiconfirm(fig, sprintf(['Rewrite the mh.addtarg block for %s in\n\n%s\n\n' ...
+            'The file is copied to a .bak_ first, and every other line is left as it is. ' ...
+            'There are throwaway parameters in Main code/samples to try this on.'], ...
+            strjoin(toWrite, ' and '), paramPath), 'Save to parameter file', ...
+            'Options', {'Rewrite the file', 'Cancel'}, 'DefaultOption', 2, 'CancelOption', 2);
+        if ~strcmp(choice, 'Rewrite the file'), say('Nothing written.'); return, end
+        onApply();
         try
             backup = [paramPath '.bak_' char(datetime('now', 'Format', 'yyyyMMdd_HHmmss'))];
             copyfile(paramPath, backup);
@@ -393,6 +450,32 @@ if nargout == 0, clear fig; end
         end
     end
 
+    function ok = syncLiveTable(name)
+        % Run_Experiment re-reads Live Parameters' Targets table at the top of
+        % every trial and writes position, degreestype, window, size, speed and
+        % direction back over mh.targets. An edit made only here is therefore
+        % undone by the next trial, so the table is kept in step with it. The
+        % cells are built exactly as MHost2 builds them, since MHost2 parses
+        % them back with eval and str2num.
+        ok = false;
+        try
+            tbl = hostApp.LiveParameters.TargetsTable;
+            data = tbl.Data;
+            if isempty(data), data = cell(0, 7); end
+            row = liveTableCells(mh.targets.(name), name);
+            k = find(strcmp(data(:, 1), name), 1);
+            if isempty(k)
+                data(end+1, 1:numel(row)) = row;
+            else
+                data(k, 1:numel(row)) = row;
+            end
+            tbl.Data = data;
+            mh.targtable = data;
+            ok = true;
+        catch
+        end
+    end
+
     function say(msg)
         statusLbl.Text = msg;
         drawnow limitrate;
@@ -408,7 +491,7 @@ if nargin < 1 || isempty(host)
 end
 if isa(host, 'internal')
     mh = host;
-elseif isprop(host, 'mhpass') || isfield(host, 'mhpass')
+elseif isfield(host, 'mhpass') || isprop(host, 'mhpass')
     mh = host.mhpass;
 else
     error('TargetEditor:noHost', 'Expected MHost2 or an internal object, got %s.', class(host));
@@ -421,7 +504,7 @@ end
 function p = resolveParamPath(host)
 p = '';
 try
-    if isprop(host, 'ParameterFile') && isprop(host.ParameterFile, 'Value')
+    if isfield(host, 'ParameterFile') || isprop(host, 'ParameterFile')
         p = host.ParameterFile.Value;
     end
 catch
@@ -429,10 +512,37 @@ end
 end
 
 function s = normaliseDegType(v)
+% Keep the type the target actually has. 'mm' is a real one: checkeye and
+% checkcursor branch on it and target.getpos hands it to deg2pix, so folding it
+% into 'cartesian' would move the target. MHost2's Live Parameters writeback
+% accepts cart, cartesian, pol, polar and mm, and rejects anything else.
 s = 'cartesian';
 if ischar(v) || isstring(v)
-    v = lower(char(v));
-    if startsWith(v, 'pol'), s = 'polar'; end
+    v = lower(strtrim(char(v)));
+    if strcmp(v, 'mm')
+        s = 'mm';
+    elseif startsWith(v, 'pol')
+        s = 'polar';
+    end
+end
+end
+
+function m = sizeMode(degType)
+% Size is stored in pixels. Degree targets convert it as an angle ('size'),
+% mm targets as a physical extent ('mmsize').
+m = 'size';
+if strcmpi(degType, 'mm'), m = 'mmsize'; end
+end
+
+function [w, h] = sizeInUnits(sizePix, degType)
+% The stored pixel size, back in whichever unit this target is written in.
+w = 0; h = 0;
+try
+    if numel(sizePix) >= 4
+        d = pix2deg(reshape(sizePix(3:4), 1, 2), sizeMode(degType));
+        w = d(1); h = d(2);
+    end
+catch
 end
 end
 
@@ -449,18 +559,39 @@ elseif numel(v) == width
 end
 end
 
-function [w, h] = sizeInDegrees(sizePix)
-% The inverse of deg2pix(...,'size'), which stores [0 0 wPix hPix].
-w = 0; h = 0;
+function row = liveTableCells(t, name)
+% One Targets-table row, in MHost2's format: position/window/speed/direction
+% are rows joined with ';', size is degrees with no trailing ';'.
+row = {name, joinRows(numericRows(t.position, 2)), normaliseDegType(t.degreestype), ...
+       joinRows(numericRows(t.window, 1)), '', joinRows(numericRows(t.speed, 1)), ...
+       joinRows(numericRows(t.direction, 1))};
+% MHost2's writeback always reads this cell with deg2pix(...,'size'),
+% whatever the target's type, so write the value that reads back unchanged
+% rather than the millimetres the editor shows for an mm target.
+[w, h] = sizeInUnits(t.size, 'cartesian');
+row{5} = num2str([w h]);
+end
+
+function s = joinRows(m)
+% Rows joined with ';', as MHost2 writes them, but at full double precision.
+% MHost2's own builder uses plain num2str, which keeps about five significant
+% digits: enough for a hand-typed 10, not for a generated 10*cosd(45), which
+% would come back from the next trial's eval as a slightly different position.
+s = '';
+for i = 1:size(m, 1)
+    s = [s strtrim(sprintf('%.12g ', m(i, :))) ';']; %#ok<AGROW>
+end
+end
+
+function app = resolveHostApp(host)
+% The MHost2 app, when that is the host; empty when an internal was passed.
+app = [];
 try
-    g = rigGeometry();
-    if numel(sizePix) >= 4
-        w = atand(sizePix(3) * g.xPixelSize / g.subject_distance);
-        h = atand(sizePix(4) * g.yPixelSize / g.subject_distance);
+    if ~isa(host, 'internal') && (isfield(host, 'LiveParameters') || isprop(host, 'LiveParameters'))
+        app = host;
     end
 catch
 end
-w = round(w, 3); h = round(h, 3);
 end
 
 function v = parseList(txt)
@@ -497,10 +628,11 @@ end
 
 function s = targetBlockText(t, name)
 % The mh.addtarg call for this target, in the parameter files' own layout.
-[w, h] = sizeInDegrees(t.size);
+degType = normaliseDegType(t.degreestype);
+[w, h] = sizeInUnits(t.size, degType);
 parts = {sprintf('mh.addtarg(''%s'',...', name)
          sprintf('    ''position'',%s,...', matrixText(numericRows(t.position, 2)))
-         sprintf('    ''size'',deg2pix([%g %g],''size''),...', w, h)
+         sprintf('    ''size'',deg2pix([%g %g],''%s''),...', w, h, sizeMode(degType))
          sprintf('    ''window'', %s,...', matrixText(numericRows(t.window, 1)))
          sprintf('    ''color'', %s,...', matrixText(numericRows(t.color, 3)))
          sprintf('    ''shape'',''%s'',...', char(t.shape))};
@@ -511,7 +643,7 @@ end
 if ~isempty(t.image)
     parts{end+1} = sprintf('    ''image'',''%s'',...', char(t.image));
 end
-parts{end+1} = sprintf('    ''degreestype'',''%s'');', normaliseDegType(t.degreestype));
+parts{end+1} = sprintf('    ''degreestype'',''%s'');', degType);
 s = strjoin(parts, newline);
 end
 

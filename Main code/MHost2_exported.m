@@ -1255,6 +1255,11 @@ classdef MHost2_exported < matlab.apps.AppBase
             % the design-time component tree is untouched).
             uimenu(app.UtilsMenu, 'Text', 'Trellis Scope', ...
                 'MenuSelectedFcn', @(~,~) app.launchTrellisScope());
+            % Utils > Target Editor: author target position lists (TargetEditor.m).
+            % app.mhpass is not set yet when this runs, so the callback passes app
+            % and the editor reads mhpass when it opens.
+            uimenu(app.UtilsMenu, 'Text', 'Target Editor', ...
+                'MenuSelectedFcn', @(~,~) TargetEditor(app));
             mm = uimenu(app.FileMenu, 'Text', 'Mouse Mode');
             uimenu(mm, 'Text', 'Off', 'Checked', 'on', 'MenuSelectedFcn', @(s,~) app.setMouseTarget(s));
             uimenu(mm, 'Text', 'Eye', 'MenuSelectedFcn', @(s,~) app.setMouseTarget(s));

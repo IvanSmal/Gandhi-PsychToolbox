@@ -1836,6 +1836,25 @@ classdef MHost2_exported < matlab.apps.AppBase
         function startupFcn(app)
             warning('off','all') % suppress warnings like UDP
 
+            % Every process system() starts inherits MATLAB's LD_LIBRARY_PATH,
+            % which puts MATLAB's bundled libraries ahead of the system ones and
+            % breaks programs that need the real thing. /usr/bin/gnome-terminal
+            % is a PYTHON script, so this killed all four terminal launches
+            % below: Ubuntu's expat update (libexpat1 2.4.7-1ubuntu0.13) added
+            % XML_SetHashSalt16Bytes, python3 requires it, and MATLAB's older
+            % libexpat.so.1 does not export it -- "symbol lookup error:
+            % undefined symbol: XML_SetHashSalt16Bytes", four times, and the
+            % reward, sound and graphics terminals never started.
+            % Dropping the matlabroot entries once here fixes every system()
+            % call at once (the per-call "unset LD_LIBRARY_PATH" in
+            % windowIdentity/branchPicker/codeVersion is the same fix, locally).
+            % Safe: MATLAB has its own libraries loaded already, and the
+            % children that need them (the MCR run scripts, matlab,
+            % ptb3-matlab) set LD_LIBRARY_PATH themselves.
+            ldpath = strsplit(getenv('LD_LIBRARY_PATH'), ':');
+            ldkeep = ldpath(~startsWith(ldpath, matlabroot));
+            setenv('LD_LIBRARY_PATH', strjoin(ldkeep(~cellfun(@isempty, ldkeep)), ':'));
+
             app.ClearHiddenFolders(1,1)
 
             app.filepaths.ReadFile(app.filepaths_path);
